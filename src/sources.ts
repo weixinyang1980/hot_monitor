@@ -150,11 +150,17 @@ async function fetchWeb(query: string, policy: SourcePolicy): Promise<RawStory[]
   }).slice(0, 6)
 }
 
+class TwitterServiceDiscontinued extends Error {}
+
 async function fetchTwitter(query: string, policy: SourcePolicy): Promise<RawStory[]> {
   const key = process.env.TWITTERAPI_API_KEY
   if (!key) return []
   const endpoint = process.env.TWITTERAPI_SEARCH_URL ?? 'https://api.twitterapi.io/twitter/tweet/advanced_search'
   const response = await fetch(`${endpoint}?query=${encodeURIComponent(query)}&queryType=Latest`, { signal: AbortSignal.timeout(10_000), headers: { 'X-API-Key': key, Accept: 'application/json' } })
+  if (response.status === 410) {
+    const error = await response.json().catch(() => null)
+    if (error?.code === 'service_discontinued') throw new TwitterServiceDiscontinued()
+  }
   if (!response.ok) throw new Error(`twitterapi.io returned ${response.status}`)
   const payload = await response.json() as { tweets?: TwitterApiTweet[] }
   return (payload.tweets ?? []).flatMap((tweet) => {
@@ -180,7 +186,8 @@ async function collectSequentially(tasks: Array<() => Promise<RawStory[]>>) {
   for (const task of tasks) {
     try {
       stories.push(...await task())
-    } catch {
+    } catch (error) {
+      if (error instanceof TwitterServiceDiscontinued) break
       // Keep other sources available when a provider rejects one request.
     }
   }
